@@ -1,0 +1,26 @@
+; Engine configuration file.
+; This is a minimal scene used only to validate the iOS NativeAOT/Godot bridge.
+
+config_version=5
+
+[application]
+
+config/name="StS2 Apple Runtime Probe"
+config/icon="res://icon.svg"
+run/main_scene="res://main.tscn"
+
+[display]
+
+window/size/viewport_width=1179
+window/size/viewport_height=2556
+window/handheld/orientation=1
+
+[dotnet]
+
+project/assembly_name="Sts2AppleRuntime"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true

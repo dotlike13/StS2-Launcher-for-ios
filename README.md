@@ -4,6 +4,18 @@ An Android launcher for Slay the Spire 2, built on a custom Godot 4.5.1 engine w
 
 > **Disclaimer**: This is an unofficial community project. Slay the Spire 2 is developed and published by Mega Crit Games. A valid Steam account that owns Slay the Spire 2 is required. Game files are downloaded directly from Steam after authentication. No game assets are included in this repository.
 
+## iOS NativeAOT prototype
+
+The `feat` branch contains a separate [iOS technical port](ios/README.md) under
+`ios/`. It builds a personally signed iPhone app from the user's existing local
+Steam installation by applying build-time patches and compiling the managed
+game code with .NET NativeAOT.
+
+No game files, saves, Steam credentials, signing material, generated Apple
+bundles, FMOD binaries, or Spine binaries are included. The iOS game runtime
+and save flow work on a physical device; Steam login and Cloud support remain
+experimental and are documented in `ios/docs/technical-validation.md`.
+
 ## Features
 
 - **Steam authentication**  

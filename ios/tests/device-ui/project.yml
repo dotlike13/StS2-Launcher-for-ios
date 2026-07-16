@@ -1,0 +1,30 @@
+name: Sts2DeviceUITests
+
+options:
+  deploymentTarget:
+    iOS: "17.0"
+
+settings:
+  base:
+    CODE_SIGN_STYLE: Automatic
+
+targets:
+  Sts2DeviceUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - Sts2DeviceUITests
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: dev.sts2apple.game.uitests
+        SWIFT_VERSION: 5.0
+
+schemes:
+  Sts2DeviceUITests:
+    build:
+      targets:
+        Sts2DeviceUITests: test
+    test:
+      targets:
+        - Sts2DeviceUITests

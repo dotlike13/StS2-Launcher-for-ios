@@ -1,0 +1,49 @@
+<Project Sdk="Godot.NET.Sdk/4.5.1">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Sts2Apple.GodotIosGame</RootNamespace>
+    <!-- Keep this four bytes long so the original binary project setting can
+         be replaced in-place without rewriting Godot's binary format. -->
+    <AssemblyName>aot2</AssemblyName>
+    <GodotDisabledSourceGenerators>GodotPluginsInitializer</GodotDisabledSourceGenerators>
+    <Sts2DataDir Condition="'$(Sts2DataDir)' == ''">$(STS2_DATA_DIR)</Sts2DataDir>
+  </PropertyGroup>
+
+  <Target Name="ValidateSts2DataDir" BeforeTargets="ResolveReferences">
+    <Error Condition="'$(Sts2DataDir)' == ''" Text="Set STS2_DATA_DIR to the patched game dependency directory." />
+    <Error Condition="!Exists('$(Sts2DataDir)/sts2.dll')" Text="sts2.dll was not found under $(Sts2DataDir)." />
+  </Target>
+
+  <ItemGroup>
+    <Compile Include="../godot-ios-runtime/GameMain.cs" Link="GameMain.cs" />
+    <TrimmerRootAssembly Include="sts2" />
+    <!-- SteamKit2 is used instead of Steamworks so the personal iOS build can
+         authenticate over WebSocket without shipping Valve's desktop dylib. -->
+    <TrimmerRootAssembly Include="SteamKit2" />
+    <TrimmerRootAssembly Include="protobuf-net" />
+    <TrimmerRootAssembly Include="protobuf-net.Core" />
+    <Reference Include="sts2">
+      <HintPath>$(Sts2DataDir)/sts2.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <PackageReference Include="SteamKit2" Version="3.4.0" />
+  </ItemGroup>
+
+  <Target Name="RepairGodotDsymBundle" AfterTargets="FixSymbols">
+    <PropertyGroup>
+      <SourceDsym>$(NativeBinary).dSYM</SourceDsym>
+      <FixedDsym>$(PublishDir)$(TargetName).framework.dSYM</FixedDsym>
+    </PropertyGroup>
+    <RemoveDir Directories="$(FixedDsym)" />
+    <ItemGroup>
+      <SourceDsymFiles Include="$(SourceDsym)/**/*" />
+    </ItemGroup>
+    <Copy
+      SourceFiles="@(SourceDsymFiles)"
+      DestinationFiles="@(SourceDsymFiles->'$(FixedDsym)/%(RecursiveDir)%(Filename)%(Extension)')"
+    />
+  </Target>
+</Project>

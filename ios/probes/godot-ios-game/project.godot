@@ -1,0 +1,26 @@
+; Export scaffold only. The generated PCK is replaced with a locally rebuilt
+; copy of the user's Steam PCK before device installation.
+
+config_version=5
+
+[application]
+
+config/name="StS2 Personal Test"
+config/icon="res://icon.svg"
+run/main_scene="res://main.tscn"
+
+[display]
+
+window/size/viewport_width=1179
+window/size/viewport_height=2556
+window/handheld/orientation=1
+
+[dotnet]
+
+project/assembly_name="aot2"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true

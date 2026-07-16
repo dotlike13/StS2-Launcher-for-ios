@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <Sts2DataDir Condition="'$(Sts2DataDir)' == ''">$(STS2_DATA_DIR)</Sts2DataDir>
+  </PropertyGroup>
+
+  <Target Name="ValidateSts2DataDir" BeforeTargets="ResolveReferences">
+    <Error Condition="'$(Sts2DataDir)' == ''" Text="Set STS2_DATA_DIR to the game's data_sts2_macos_arm64 directory." />
+    <Error Condition="!Exists('$(Sts2DataDir)/sts2.dll')" Text="sts2.dll was not found under $(Sts2DataDir)." />
+  </Target>
+
+  <ItemGroup>
+    <TrimmerRootAssembly Include="sts2" />
+    <Reference Include="sts2">
+      <HintPath>$(Sts2DataDir)/sts2.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+</Project>
