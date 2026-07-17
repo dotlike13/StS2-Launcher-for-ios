@@ -59,9 +59,22 @@ The iOS game reads saves from `user://default/1`, which maps to the app's
 and `profile1/saves/progress.save` are mapped relative to that root.
 
 This remains a personal technical port: game files are copied only from the
-user's local Steam installation and are never committed. The current build
-also uses the no-audio fallback because the matching licensed FMOD iOS SDK is
-not bundled.
+user's local Steam installation and are never committed. Audio builds use the
+official `fmod-gdextension` 6.1.0-4.5.0 iOS release that matches the descriptor
+in the game PCK. The build downloads that release into the ignored local cache,
+verifies its SHA-256 digest, and lets Godot embed and sign its FMOD framework.
+No FMOD or game binary is committed to this repository.
+
+For a repeatable offline build, download the matching `addons.zip` once and
+point the build at it:
+
+```bash
+STS2_FMOD_ADDONS_ZIP=/absolute/path/to/addons.zip \
+STS2_GAME_ROOT="/path/to/Steam/steamapps/common/Slay the Spire 2" \
+STS2_TEAM_ID="YOUR_APPLE_TEAM_ID" \
+STS2_SKIP_INSTALL=1 \
+  scripts/build-device-game-smoke-test.sh
+```
 
 Never commit Steam credentials, refresh tokens, provisioning profiles, signing
 keys, generated apps, game assemblies, PCK files, saves, device logs, or local
