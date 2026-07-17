@@ -11,9 +11,9 @@ run/main_scene="res://main.tscn"
 
 [display]
 
-window/size/viewport_width=1179
-window/size/viewport_height=2556
-window/handheld/orientation=1
+window/size/viewport_width=2556
+window/size/viewport_height=1179
+window/handheld/orientation=2
 
 [dotnet]
 

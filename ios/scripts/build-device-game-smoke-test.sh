@@ -19,6 +19,15 @@ if [[ -z "$TEAM_ID" ]]; then
   echo "Set STS2_TEAM_ID to your Apple Development team identifier." >&2
   exit 2
 fi
+if [[ ! "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
+  echo "STS2_TEAM_ID must be a 10-character Apple Development team identifier." >&2
+  exit 2
+fi
+BUNDLE_ID="${STS2_BUNDLE_ID:-dev.sts2apple.game.$(printf '%s' "$TEAM_ID" | tr '[:upper:]' '[:lower:]')}"
+if [[ ! "$BUNDLE_ID" =~ ^[A-Za-z0-9.-]+$ ]]; then
+  echo "STS2_BUNDLE_ID contains invalid characters: $BUNDLE_ID" >&2
+  exit 2
+fi
 if [[ "$SKIP_INSTALL" != "1" && -z "$DEVICE_ID" ]]; then
   echo "Set STS2_DEVICE_ID to the connected iPhone UDID, or use STS2_SKIP_INSTALL=1." >&2
   exit 2
@@ -29,7 +38,9 @@ EXTRACTED="$ROOT/artifacts/game-pck-extracted-for-build"
 OVERRIDES="$ROOT/artifacts/game-overrides"
 PATCHED_PCK="$ROOT/artifacts/game-patched/SlayTheSpire2-ios-no-audio.pck"
 EXPORT_DIR="$ROOT/artifacts/game-ios"
-DERIVED_DATA="$ROOT/artifacts/game-device-derived"
+EXPORT_PROJECTS="$ROOT/artifacts/game-export-projects"
+GAME_EXPORT_PROJECT="$EXPORT_PROJECTS/godot-ios-game"
+DERIVED_DATA="${STS2_DERIVED_DATA:-$ROOT/artifacts/game-device-derived}"
 APP="$DERIVED_DATA/Build/Products/Debug-iphoneos/Sts2Game.app"
 ENTITLEMENTS="$ROOT/artifacts/game-device-entitlements.plist"
 SPINE_SOURCE="$ROOT/.cache/spine-runtimes/spine-godot/bin/ios/libspine_godot.ios.template_release.framework"
@@ -62,7 +73,7 @@ done < <(find "$GAME_DATA" -maxdepth 1 -type f -print0)
 
 echo "[2/7] Preparing the no-audio iOS PCK overrides..."
 rm -rf "$EXTRACTED" "$OVERRIDES"
-mkdir -p "$EXTRACTED" "$OVERRIDES/scenes"
+mkdir -p "$EXTRACTED" "$OVERRIDES/scenes" "$ROOT/artifacts/empty-godot-root"
 ditto "$ROOT/overrides/ios-no-audio" "$OVERRIDES"
 "$GODOT" --headless --path "$ROOT/artifacts/empty-godot-root" \
   --script "$ROOT/scripts/extract-pck-files.gd" -- \
@@ -91,11 +102,12 @@ fi
 
 awk '
   NR == 1 {
-    if ($0 !~ /load_steps=31/) {
-      print "Unexpected game.tscn load_steps" > "/dev/stderr"
+    if (!match($0, /load_steps=[0-9]+/)) {
+      print "Missing game.tscn load_steps" > "/dev/stderr"
       exit 7
     }
-    sub(/load_steps=31/, "load_steps=32")
+    load_steps = substr($0, RSTART + 11, RLENGTH - 11)
+    sub(/load_steps=[0-9]+/, "load_steps=" (load_steps + 1))
   }
   !launcher_resource_added && /^\[sub_resource/ {
     print "[ext_resource type=\"Script\" path=\"res://Sts2AppleLauncherNode.cs\" id=\"31_sts2apple\"]"
@@ -143,12 +155,39 @@ rm -f "$PATCHED_PCK"
   res://src/gdscript/audio_manager_proxy.gdc
 
 echo "[4/7] Exporting the patched game assembly as an iOS NativeAOT Xcode project..."
-rm -rf "$EXPORT_DIR"
-rm -rf "$ROOT/probes/godot-ios-game/.godot/mono/temp"
+rm -rf "$EXPORT_DIR" "$EXPORT_PROJECTS"
 mkdir -p "$EXPORT_DIR"
+
+# Godot requires a team identifier before it will generate the Xcode project.
+# Keep personal signing metadata out of the tracked export preset by preparing
+# an ignored, disposable project copy for this build.
+mkdir -p "$GAME_EXPORT_PROJECT" "$EXPORT_PROJECTS/godot-ios-runtime"
+rsync -a --delete --exclude '.godot/' \
+  "$ROOT/probes/godot-ios-game/" "$GAME_EXPORT_PROJECT/"
+rsync -a --delete --exclude '.godot/' \
+  "$ROOT/probes/godot-ios-runtime/" "$EXPORT_PROJECTS/godot-ios-runtime/"
+STS2_TEAM_ID="$TEAM_ID" perl -0pi -e \
+  's#application/app_store_team_id=""#application/app_store_team_id="$ENV{STS2_TEAM_ID}"#' \
+  "$GAME_EXPORT_PROJECT/export_presets.cfg"
+STS2_BUNDLE_ID="$BUNDLE_ID" perl -0pi -e \
+  's#application/bundle_identifier="[^"]+"#application/bundle_identifier="$ENV{STS2_BUNDLE_ID}"#' \
+  "$GAME_EXPORT_PROJECT/export_presets.cfg"
+if ! rg -q "application/app_store_team_id=\"$TEAM_ID\"" \
+  "$GAME_EXPORT_PROJECT/export_presets.cfg"; then
+  echo "Failed to configure the temporary Godot export project with STS2_TEAM_ID" >&2
+  exit 3
+fi
+if ! rg -q "application/bundle_identifier=\"$BUNDLE_ID\"" \
+  "$GAME_EXPORT_PROJECT/export_presets.cfg"; then
+  echo "Failed to configure the temporary Godot export project with STS2_BUNDLE_ID" >&2
+  exit 3
+fi
+
 set +e
-STS2_DATA_DIR="$PATCHED_DATA" "$GODOT" --headless \
-  --path "$ROOT/probes/godot-ios-game" \
+STS2_DATA_DIR="$PATCHED_DATA" \
+STS2_PATCHER_ROOT="$ROOT/tools/sts2-buildtime-patcher" \
+  "$GODOT" --headless \
+  --path "$GAME_EXPORT_PROJECT" \
   --export-release iOS "$EXPORT_DIR/Sts2Game"
 godot_export_status=$?
 set -e
@@ -170,6 +209,10 @@ fi
 # Keychain C ABI bridge used by the NativeAOT launcher before Xcode builds.
 cp "$ROOT/native/ios/dummy.cpp" "$EXPORT_DIR/Sts2Game/dummy.cpp"
 
+# Finder/File Provider metadata on generated bundles causes codesign to reject
+# the app with "resource fork, Finder information, or similar detritus".
+xattr -cr "$EXPORT_DIR"
+
 echo "[5/7] Building with the personal development team..."
 rm -rf "$DERIVED_DATA"
 if [[ "$SKIP_INSTALL" == "1" ]]; then
@@ -186,6 +229,7 @@ xcodebuild \
   -allowProvisioningUpdates \
   -allowProvisioningDeviceRegistration \
   DEVELOPMENT_TEAM="$TEAM_ID" \
+  PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
   CODE_SIGN_STYLE=Automatic \
   CODE_SIGN_IDENTITY="Apple Development" \
   IPHONEOS_DEPLOYMENT_TARGET=13.0 \
@@ -196,6 +240,20 @@ if [[ ! -d "$APP" ]]; then
   echo "Expected app was not produced: $APP" >&2
   exit 4
 fi
+
+# SteamCredentialStore resolves its private P/Invoke library against the main
+# program handle. Fail the build before installation if Xcode ever stops
+# exporting one of the bridge entry points from that executable.
+APP_EXPORTS="$(xcrun dyld_info -exports "$APP/Sts2Game")"
+for symbol in \
+  _sts2_apple_keychain_set \
+  _sts2_apple_keychain_get \
+  _sts2_apple_keychain_delete; do
+  if ! rg -q "${symbol}$" <<< "$APP_EXPORTS"; then
+    echo "Missing Keychain bridge export in the iOS executable: $symbol" >&2
+    exit 4
+  fi
+done
 
 echo "[6/7] Installing the rebuilt game PCK and Spine iOS framework..."
 APP_PCK="$(find "$APP" -maxdepth 1 -type f -name '*.pck' -print -quit)"
@@ -213,6 +271,7 @@ if [[ -z "$SIGNING_IDENTITY" ]]; then
   exit 5
 fi
 codesign -d --entitlements :- "$APP" > "$ENTITLEMENTS" 2>/dev/null
+xattr -cr "$APP"
 codesign --force --sign "$SIGNING_IDENTITY" --timestamp=none "$SPINE_DEST"
 codesign --force --sign "$SIGNING_IDENTITY" --entitlements "$ENTITLEMENTS" --timestamp=none "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
@@ -225,5 +284,5 @@ else
 fi
 
 echo "app=$APP"
-echo "bundle_id=dev.sts2apple.game"
+echo "bundle_id=$BUNDLE_ID"
 echo "pck=$PATCHED_PCK"

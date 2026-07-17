@@ -9,14 +9,16 @@ internal sealed record SteamAuthResult(string AccountName, string RefreshToken, 
 // duration of this interactive authentication request and is never persisted.
 internal sealed class SteamAuth : IDisposable
 {
-    private readonly SteamClient _client;
-    private readonly CallbackManager _callbacks;
+    private SteamClient? _client;
+    private CallbackManager? _callbacks;
     private readonly ManualResetEventSlim _connected = new(false);
     private readonly ManualResetEventSlim _disconnected = new(false);
     private readonly Action<string, string> _steamKitDebugListener;
+    private Task<ClientState>? _initializationTask;
     private Thread? _callbackThread;
     private volatile bool _callbackRunning;
     private CancellationToken _authenticationCancellationToken;
+    private bool _debugListenerRegistered;
     private bool _disposed;
 
     public Func<bool, Task<string>>? CodeProvider { get; set; }
@@ -26,15 +28,51 @@ internal sealed class SteamAuth : IDisposable
 
     public SteamAuth()
     {
-        var configuration = SteamConfiguration.Create(
-            builder => builder.WithProtocolTypes(ProtocolTypes.WebSocket)
-        );
-        _client = new SteamClient(configuration);
-        _callbacks = new CallbackManager(_client);
         _steamKitDebugListener = (category, message) =>
             DiagnosticLog?.Invoke($"SteamKit [{category}] {message}");
+    }
+
+    private async Task InitializeAsync(CancellationToken cancellationToken)
+    {
+        if (_client is not null)
+            return;
+
+        WriteLog("Steam 인증 구성 요소를 초기화하는 중입니다…");
+        _initializationTask ??= Task.Factory.StartNew(
+            () =>
+            {
+                var client = SteamClientFactory.Create(
+                    "auth",
+                    message => DiagnosticLog?.Invoke(message)
+                );
+                return new ClientState(client, new CallbackManager(client));
+            },
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default
+        );
+
+        ClientState state;
+        try
+        {
+            state = await _initializationTask
+                .WaitAsync(TimeSpan.FromSeconds(20), cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (TimeoutException exception)
+        {
+            throw new TimeoutException(
+                "Steam 인증 구성 요소 초기화가 20초 안에 끝나지 않았습니다.",
+                exception
+            );
+        }
+
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _client = state.Client;
+        _callbacks = state.CallbackManager;
         DebugLog.Enabled = true;
         DebugLog.AddListener(_steamKitDebugListener);
+        _debugListenerRegistered = true;
         _callbacks.Subscribe<SteamClient.ConnectedCallback>(_ =>
         {
             WriteLog("Steam 서버에 연결되었습니다.");
@@ -49,6 +87,7 @@ internal sealed class SteamAuth : IDisposable
                 WriteLog("인증 중 연결이 끊어졌습니다. 코드 제출 시 다시 연결합니다.");
             }
         });
+        WriteLog("Steam 인증 구성 요소를 초기화했습니다.");
     }
 
     public async Task<SteamAuthResult> LoginAsync(
@@ -59,10 +98,12 @@ internal sealed class SteamAuth : IDisposable
     )
     {
         _authenticationCancellationToken = cancellationToken;
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
         await ConnectAsync(cancellationToken).ConfigureAwait(false);
         WriteLog($"'{username}' 계정을 인증하는 중입니다…");
 
-        var session = await _client.Authentication.BeginAuthSessionViaCredentialsAsync(
+        var client = GetClient();
+        var session = await client.Authentication.BeginAuthSessionViaCredentialsAsync(
             new AuthSessionDetails
             {
                 Username = username,
@@ -84,7 +125,7 @@ internal sealed class SteamAuth : IDisposable
                 break;
             }
             catch (AsyncJobFailedException)
-                when (attempt < 3 && (NeedsReconnectForAuth || !_client.IsConnected))
+                when (attempt < 3 && (NeedsReconnectForAuth || !client.IsConnected))
             {
                 WriteLog("Steam Guard 승인 대기 연결을 복구하는 중입니다…");
                 await ReconnectForAuthAsync(cancellationToken).ConfigureAwait(false);
@@ -104,7 +145,7 @@ internal sealed class SteamAuth : IDisposable
         NeedsReconnectForAuth = false;
         WriteLog("Steam 인증 서버에 다시 연결하는 중입니다…");
         await SteamCmConnector.ConnectAsync(
-            _client,
+            GetClient(),
             _connected,
             _disconnected,
             WriteLog,
@@ -120,7 +161,7 @@ internal sealed class SteamAuth : IDisposable
         StartCallbackThread();
         WriteLog("Steam 서버에 연결하는 중입니다…");
         await SteamCmConnector.ConnectAsync(
-            _client,
+            GetClient(),
             _connected,
             _disconnected,
             WriteLog,
@@ -137,7 +178,7 @@ internal sealed class SteamAuth : IDisposable
         _callbackThread = new Thread(() =>
         {
             while (_callbackRunning)
-                _callbacks.RunWaitCallbacks(TimeSpan.FromSeconds(1));
+                GetCallbackManager().RunWaitCallbacks(TimeSpan.FromSeconds(1));
         })
         {
             IsBackground = true,
@@ -152,18 +193,27 @@ internal sealed class SteamAuth : IDisposable
         Log?.Invoke(message);
     }
 
+    private SteamClient GetClient() =>
+        _client ?? throw new InvalidOperationException("Steam 인증 클라이언트가 초기화되지 않았습니다.");
+
+    private CallbackManager GetCallbackManager() =>
+        _callbacks ?? throw new InvalidOperationException("Steam 콜백 관리자가 초기화되지 않았습니다.");
+
     public void Dispose()
     {
         if (_disposed)
             return;
         _disposed = true;
         _callbackRunning = false;
-        try { _client.Disconnect(); } catch { }
+        try { _client?.Disconnect(); } catch { }
         _callbackThread?.Join(2_000);
-        DebugLog.RemoveListener(_steamKitDebugListener);
+        if (_debugListenerRegistered)
+            DebugLog.RemoveListener(_steamKitDebugListener);
         _connected.Dispose();
         _disconnected.Dispose();
     }
+
+    private sealed record ClientState(SteamClient Client, CallbackManager CallbackManager);
 
     private sealed class Authenticator(SteamAuth owner) : IAuthenticator
     {

@@ -7,8 +7,23 @@ internal sealed record SteamCredentials(string AccountName, string RefreshToken,
 
 internal static class SteamCredentialStore
 {
+    private const string HostNativeLibrary = "sts2_apple_host";
     private const int FormatVersion = 1;
     private const int MaxCredentialBytes = 1024 * 1024;
+
+    static SteamCredentialStore()
+    {
+        // Godot loads the NativeAOT code from aot2.framework, while the
+        // Keychain bridge is compiled into the main iOS executable. NativeAOT
+        // cannot load the app executable as a normal dylib, so map this
+        // launcher's private logical library name to the entry-point module.
+        NativeLibrary.SetDllImportResolver(
+            typeof(SteamCredentialStore).Assembly,
+            static (libraryName, _, _) => libraryName == HostNativeLibrary
+                ? NativeLibrary.GetMainProgramHandle()
+                : IntPtr.Zero
+        );
+    }
 
     public static SteamCredentials? Load()
     {
@@ -82,15 +97,15 @@ internal static class SteamCredentialStore
             throw new InvalidOperationException($"iOS Keychain 삭제 실패: {status}");
     }
 
-    [DllImport("__Internal", EntryPoint = "sts2_apple_keychain_set")]
+    [DllImport(HostNativeLibrary, EntryPoint = "sts2_apple_keychain_set")]
     private static extern int KeychainSet([In] byte[] data, int length);
 
-    [DllImport("__Internal", EntryPoint = "sts2_apple_keychain_get")]
+    [DllImport(HostNativeLibrary, EntryPoint = "sts2_apple_keychain_get")]
     private static extern int KeychainGetLength(IntPtr data, int capacity);
 
-    [DllImport("__Internal", EntryPoint = "sts2_apple_keychain_get")]
+    [DllImport(HostNativeLibrary, EntryPoint = "sts2_apple_keychain_get")]
     private static extern int KeychainGet([Out] byte[] data, int capacity);
 
-    [DllImport("__Internal", EntryPoint = "sts2_apple_keychain_delete")]
+    [DllImport(HostNativeLibrary, EntryPoint = "sts2_apple_keychain_delete")]
     private static extern int KeychainDelete();
 }

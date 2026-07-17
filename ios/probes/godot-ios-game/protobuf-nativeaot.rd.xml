@@ -1,0 +1,18 @@
+<Directives>
+  <Application>
+    <Assembly Name="protobuf-net.Core">
+      <Type Name="ProtoBuf.Serializers.RepeatedSerializer">
+        <Method Name="CreateList" Dynamic="Required All">
+          <GenericArgument Name="System.UInt32, System.Private.CoreLib" />
+        </Method>
+        <Method Name="CreateList" Dynamic="Required All">
+          <GenericArgument Name="System.Int32, System.Private.CoreLib" />
+        </Method>
+      </Type>
+    </Assembly>
+    <Assembly Name="protobuf-net">
+      <Type Name="ProtoBuf.Internal.Serializers.RepeatedDecorator`2[[System.Collections.Generic.List`1[[System.UInt32,System.Private.CoreLib]],System.Private.CoreLib],[System.UInt32,System.Private.CoreLib]]" Dynamic="Required All" />
+      <Type Name="ProtoBuf.Internal.Serializers.RepeatedDecorator`2[[System.Collections.Generic.List`1[[System.Int32,System.Private.CoreLib]],System.Private.CoreLib],[System.Int32,System.Private.CoreLib]]" Dynamic="Required All" />
+    </Assembly>
+  </Application>
+</Directives>

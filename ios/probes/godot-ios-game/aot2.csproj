@@ -10,6 +10,14 @@
     <AssemblyName>aot2</AssemblyName>
     <GodotDisabledSourceGenerators>GodotPluginsInitializer</GodotDisabledSourceGenerators>
     <Sts2DataDir Condition="'$(Sts2DataDir)' == ''">$(STS2_DATA_DIR)</Sts2DataDir>
+    <!-- Godot exports from a disposable project copy, so let the build script
+         provide the stable repository path instead of relying on this file's
+         copied location. The fallback keeps direct project builds working. -->
+    <SteamKitPatcherRoot Condition="'$(STS2_PATCHER_ROOT)' != ''">$(STS2_PATCHER_ROOT)</SteamKitPatcherRoot>
+    <SteamKitPatcherRoot Condition="'$(SteamKitPatcherRoot)' == ''">$(MSBuildThisFileDirectory)../../tools/sts2-buildtime-patcher</SteamKitPatcherRoot>
+    <SteamKitPatcherProject>$(SteamKitPatcherRoot)/Sts2BuildTimePatcher.csproj</SteamKitPatcherProject>
+    <SteamKitPatcherDll>$(SteamKitPatcherRoot)/bin/Release/net9.0/Sts2BuildTimePatcher.dll</SteamKitPatcherDll>
+    <PatchedSteamKitPath>$(BaseIntermediateOutputPath)patched-dependencies/SteamKit2.dll</PatchedSteamKitPath>
   </PropertyGroup>
 
   <Target Name="ValidateSts2DataDir" BeforeTargets="ResolveReferences">
@@ -19,6 +27,10 @@
 
   <ItemGroup>
     <Compile Include="../godot-ios-runtime/GameMain.cs" Link="GameMain.cs" />
+    <!-- protobuf-net reflects over closed List<int>/List<uint> serializers
+         used by Steam's CM header and PICS messages. iOS NativeAOT cannot
+         create those value-type generics at runtime, so preserve them here. -->
+    <RdXmlFile Include="$(MSBuildThisFileDirectory)protobuf-nativeaot.rd.xml" />
     <TrimmerRootAssembly Include="sts2" />
     <!-- SteamKit2 is used instead of Steamworks so the personal iOS build can
          authenticate over WebSocket without shipping Valve's desktop dylib. -->
@@ -29,8 +41,101 @@
       <HintPath>$(Sts2DataDir)/sts2.dll</HintPath>
       <Private>true</Private>
     </Reference>
-    <PackageReference Include="SteamKit2" Version="3.4.0" />
+    <!-- Keep SteamKit in the restore graph only as the immutable patch input.
+         Its original compile/runtime assets must never reach NativeAOT. -->
+    <PackageReference
+      Include="SteamKit2"
+      Version="3.4.0"
+      GeneratePathProperty="true"
+      ExcludeAssets="all"
+      PrivateAssets="all"
+    />
+    <!-- SteamKit's dependencies are explicit because excluding all SteamKit
+         assets also suppresses its transitive compile/runtime asset flow. -->
+    <PackageReference Include="protobuf-net" Version="3.2.56" />
+    <PackageReference Include="System.IO.Hashing" Version="10.0.1" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.8.7" />
   </ItemGroup>
+
+  <Target
+    Name="PatchSteamKitForIos"
+    BeforeTargets="ResolveAssemblyReferences"
+    DependsOnTargets="ResolvePackageAssets"
+  >
+    <MSBuild
+      Projects="$(SteamKitPatcherProject)"
+      Targets="Build"
+      Properties="Configuration=Release"
+      RemoveProperties="RuntimeIdentifier;RuntimeIdentifiers;SelfContained;PublishAot"
+      BuildInParallel="false"
+    />
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(PatchedSteamKitPath)'))" />
+    <Exec
+      Command="dotnet &quot;$(SteamKitPatcherDll)&quot; &quot;$(PkgSteamKit2)/lib/net8.0/SteamKit2.dll&quot; &quot;$(PatchedSteamKitPath)&quot;"
+    />
+    <ItemGroup>
+      <Reference Include="$(PatchedSteamKitPath)">
+        <HintPath>$(PatchedSteamKitPath)</HintPath>
+        <Private>true</Private>
+      </Reference>
+    </ItemGroup>
+  </Target>
+
+  <!-- ExcludeAssets="all" is the primary upstream-DLL barrier. Keep these
+       filters as defense in depth in case a future SDK reintroduces the package
+       asset during reference resolution. -->
+  <Target Name="RemoveOriginalSteamKitReference" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <ReferencePath Remove="$(PkgSteamKit2)/lib/net8.0/SteamKit2.dll" />
+      <ReferencePathWithRefAssemblies Remove="$(PkgSteamKit2)/lib/net8.0/SteamKit2.dll" />
+      <ReferenceCopyLocalPaths Remove="$(PkgSteamKit2)/lib/net8.0/SteamKit2.dll" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Apply the same defense at NativeAOT's publish-asset boundary before ilc
+       snapshots its input list; the patched explicit reference is already
+       present and is asserted by the verification target below. -->
+  <Target
+    Name="RemoveOriginalSteamKitFromNativeAot"
+    BeforeTargets="_ComputeAssembliesToCompileToNative"
+  >
+    <ItemGroup>
+      <_ResolvedCopyLocalPublishAssets Remove="$(PkgSteamKit2)/lib/net8.0/SteamKit2.dll" />
+    </ItemGroup>
+  </Target>
+
+  <Target
+    Name="VerifyPatchedSteamKitNativeAotInput"
+    AfterTargets="_ComputeAssembliesToCompileToNative"
+    BeforeTargets="_ComputeIlcCompileInputs"
+  >
+    <PropertyGroup>
+      <_OriginalSteamKitFullPath>$([System.IO.Path]::GetFullPath('$(PkgSteamKit2)/lib/net8.0/SteamKit2.dll'))</_OriginalSteamKitFullPath>
+      <_PatchedSteamKitFullPath>$([System.IO.Path]::GetFullPath('$(PatchedSteamKitPath)'))</_PatchedSteamKitFullPath>
+    </PropertyGroup>
+    <ItemGroup>
+      <_OriginalSteamKitAotInput
+        Include="@(_ManagedResolvedAssembliesToPublish)"
+        Condition="'%(_ManagedResolvedAssembliesToPublish.FullPath)' == '$(_OriginalSteamKitFullPath)'"
+      />
+      <_PatchedSteamKitAotInput
+        Include="@(_ManagedResolvedAssembliesToPublish)"
+        Condition="'%(_ManagedResolvedAssembliesToPublish.FullPath)' == '$(_PatchedSteamKitFullPath)'"
+      />
+    </ItemGroup>
+    <Error
+      Condition="'@(_OriginalSteamKitAotInput)' != ''"
+      Text="NativeAOT still contains the original SteamKit2 assembly: @(_OriginalSteamKitAotInput)"
+    />
+    <Error
+      Condition="'@(_PatchedSteamKitAotInput)' == ''"
+      Text="NativeAOT does not contain the patched SteamKit2 assembly."
+    />
+    <Message
+      Importance="high"
+      Text="verified=NativeAOT contains only the patched SteamKit2 input"
+    />
+  </Target>
 
   <Target Name="RepairGodotDsymBundle" AfterTargets="FixSymbols">
     <PropertyGroup>

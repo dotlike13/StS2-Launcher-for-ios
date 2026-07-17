@@ -8,16 +8,17 @@ internal sealed class SteamConnection : IDisposable
     private const uint AppId = 2868840;
     private readonly string _accountName;
     private readonly string _refreshToken;
-    private readonly SteamClient _client;
-    private readonly CallbackManager _callbacks;
-    private readonly SteamUser _user;
-    private readonly SteamApps _apps;
-    private readonly SteamUnifiedMessages _unifiedMessages;
+    private SteamClient? _client;
+    private CallbackManager? _callbacks;
+    private SteamUser? _user;
+    private SteamApps? _apps;
+    private SteamUnifiedMessages? _unifiedMessages;
     private readonly SemaphoreSlim _connectLock = new(1, 1);
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly ManualResetEventSlim _transportConnected = new(false);
     private readonly ManualResetEventSlim _transportDisconnected = new(false);
     private Thread? _callbackThread;
+    private Task<ClientState>? _initializationTask;
     private volatile bool _callbackRunning;
     private volatile bool _loggedOn;
     private TaskCompletionSource<bool>? _logonCompletion;
@@ -29,24 +30,64 @@ internal sealed class SteamConnection : IDisposable
     {
         _accountName = accountName;
         _refreshToken = refreshToken;
+    }
 
-        var configuration = SteamConfiguration.Create(
-            builder => builder.WithProtocolTypes(ProtocolTypes.WebSocket)
+    private async Task InitializeAsync(CancellationToken cancellationToken)
+    {
+        if (_client is not null)
+            return;
+
+        WriteLog("Steam 세션 구성 요소를 초기화하는 중입니다…");
+        _initializationTask ??= Task.Factory.StartNew(
+            () =>
+            {
+                var client = SteamClientFactory.CreateCloud(
+                    "cloud",
+                    message => Console.WriteLine($"[Sts2Apple/Steam] {message}")
+                );
+                var callbacks = new CallbackManager(client);
+                var user = client.GetHandler<SteamUser>()
+                    ?? throw new InvalidOperationException("SteamUser handler를 만들 수 없습니다.");
+                var apps = client.GetHandler<SteamApps>()
+                    ?? throw new InvalidOperationException("SteamApps handler를 만들 수 없습니다.");
+                var unifiedMessages = client.GetHandler<SteamUnifiedMessages>()
+                    ?? throw new InvalidOperationException(
+                        "SteamUnifiedMessages handler를 만들 수 없습니다."
+                    );
+                unifiedMessages.CreateService<Cloud>();
+                return new ClientState(client, callbacks, user, apps, unifiedMessages);
+            },
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default
         );
-        _client = new SteamClient(configuration);
-        _callbacks = new CallbackManager(_client);
-        _user = _client.GetHandler<SteamUser>()
-            ?? throw new InvalidOperationException("SteamUser handler를 만들 수 없습니다.");
-        _apps = _client.GetHandler<SteamApps>()
-            ?? throw new InvalidOperationException("SteamApps handler를 만들 수 없습니다.");
-        _unifiedMessages = _client.GetHandler<SteamUnifiedMessages>()
-            ?? throw new InvalidOperationException("SteamUnifiedMessages handler를 만들 수 없습니다.");
-        _unifiedMessages.CreateService<Cloud>();
+
+        ClientState state;
+        try
+        {
+            state = await _initializationTask
+                .WaitAsync(TimeSpan.FromSeconds(20), cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (TimeoutException exception)
+        {
+            throw new TimeoutException(
+                "Steam 세션 구성 요소 초기화가 20초 안에 끝나지 않았습니다.",
+                exception
+            );
+        }
+
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _client = state.Client;
+        _callbacks = state.CallbackManager;
+        _user = state.User;
+        _apps = state.Apps;
+        _unifiedMessages = state.UnifiedMessages;
 
         _callbacks.Subscribe<SteamClient.ConnectedCallback>(_ =>
         {
             _transportConnected.Set();
-            _user.LogOn(new SteamUser.LogOnDetails
+            state.User.LogOn(new SteamUser.LogOnDetails
             {
                 Username = _accountName,
                 AccessToken = _refreshToken,
@@ -78,12 +119,13 @@ internal sealed class SteamConnection : IDisposable
                 );
             }
         });
+        WriteLog("Steam 세션 구성 요소를 초기화했습니다.");
     }
 
     public async Task<bool> VerifyOwnershipAsync(CancellationToken cancellationToken = default)
     {
         await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
-        var result = await _apps.PICSGetAccessTokens(AppId, null).ToTask()
+        var result = await GetApps().PICSGetAccessTokens(AppId, null).ToTask()
             .WaitAsync(TimeSpan.FromSeconds(30), cancellationToken)
             .ConfigureAwait(false);
         return result.AppTokens.ContainsKey(AppId);
@@ -101,7 +143,10 @@ internal sealed class SteamConnection : IDisposable
         await _sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var job = _unifiedMessages.SendMessage<TRequest, TResult>($"Cloud.{method}#1", request);
+            var job = GetUnifiedMessages().SendMessage<TRequest, TResult>(
+                $"Cloud.{method}#1",
+                request
+            );
             var response = await job.ToTask()
                 .WaitAsync(TimeSpan.FromSeconds(45), cancellationToken)
                 .ConfigureAwait(false);
@@ -126,13 +171,14 @@ internal sealed class SteamConnection : IDisposable
             if (_loggedOn)
                 return;
 
+            await InitializeAsync(cancellationToken).ConfigureAwait(false);
             WriteLog("저장 데이터용 Steam 세션을 연결하는 중입니다…");
             StartCallbackThread();
             _logonCompletion = new TaskCompletionSource<bool>(
                 TaskCreationOptions.RunContinuationsAsynchronously
             );
             await SteamCmConnector.ConnectAsync(
-                _client,
+                GetClient(),
                 _transportConnected,
                 _transportDisconnected,
                 WriteLog,
@@ -158,7 +204,7 @@ internal sealed class SteamConnection : IDisposable
         _callbackThread = new Thread(() =>
         {
             while (_callbackRunning)
-                _callbacks.RunWaitCallbacks(TimeSpan.FromSeconds(1));
+                GetCallbackManager().RunWaitCallbacks(TimeSpan.FromSeconds(1));
         })
         {
             IsBackground = true,
@@ -173,18 +219,39 @@ internal sealed class SteamConnection : IDisposable
         Log?.Invoke(message);
     }
 
+    private SteamClient GetClient() =>
+        _client ?? throw new InvalidOperationException("Steam 세션 클라이언트가 초기화되지 않았습니다.");
+
+    private CallbackManager GetCallbackManager() =>
+        _callbacks ?? throw new InvalidOperationException("Steam 콜백 관리자가 초기화되지 않았습니다.");
+
+    private SteamApps GetApps() =>
+        _apps ?? throw new InvalidOperationException("SteamApps handler가 초기화되지 않았습니다.");
+
+    private SteamUnifiedMessages GetUnifiedMessages() =>
+        _unifiedMessages
+        ?? throw new InvalidOperationException("SteamUnifiedMessages handler가 초기화되지 않았습니다.");
+
     public void Dispose()
     {
         if (_disposed)
             return;
         _disposed = true;
         _callbackRunning = false;
-        try { _user.LogOff(); } catch { }
-        try { _client.Disconnect(); } catch { }
+        try { _user?.LogOff(); } catch { }
+        try { _client?.Disconnect(); } catch { }
         _callbackThread?.Join(2_000);
         _transportConnected.Dispose();
         _transportDisconnected.Dispose();
         _sendLock.Dispose();
         _connectLock.Dispose();
     }
+
+    private sealed record ClientState(
+        SteamClient Client,
+        CallbackManager CallbackManager,
+        SteamUser User,
+        SteamApps Apps,
+        SteamUnifiedMessages UnifiedMessages
+    );
 }

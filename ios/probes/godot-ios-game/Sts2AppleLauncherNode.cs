@@ -8,6 +8,9 @@ namespace Sts2Apple.GodotIosGame;
 
 public partial class Sts2AppleLauncherNode : Control
 {
+    private const int SafeAreaPadding = 12;
+    private const int MaxPanelWidth = 2_100;
+
     private readonly ConcurrentQueue<Action> _mainThreadActions = new();
     private readonly Queue<string> _logLines = new();
     private readonly object _diagnosticLogLock = new();
@@ -23,6 +26,7 @@ public partial class Sts2AppleLauncherNode : Control
     private Button _uploadButton = null!;
     private Button _logoutButton = null!;
     private Button _startButton = null!;
+    private MarginContainer _outerMargin = null!;
     private PanelContainer _panel = null!;
     private Label _accountLabel = null!;
     private Label _statusLabel = null!;
@@ -63,6 +67,8 @@ public partial class Sts2AppleLauncherNode : Control
         ZIndex = 4_096;
         MouseFilter = MouseFilterEnum.Stop;
         BuildInterface();
+        GetViewport().SizeChanged += UpdateResponsiveLayout;
+        UpdateResponsiveLayout();
         SetProcess(true);
 
         _diagnosticLogPath = ProjectSettings.GlobalizePath("user://steam-launcher.log");
@@ -104,6 +110,7 @@ public partial class Sts2AppleLauncherNode : Control
         _guardCodeCompletion?.TrySetCanceled();
         _activeAuth?.Dispose();
         _activeAuth = null;
+        GetViewport().SizeChanged -= UpdateResponsiveLayout;
     }
 
     private void BuildInterface()
@@ -112,13 +119,9 @@ public partial class Sts2AppleLauncherNode : Control
         background.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         AddChild(background);
 
-        var outerMargin = new MarginContainer();
-        outerMargin.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
-        outerMargin.AddThemeConstantOverride("margin_left", 28);
-        outerMargin.AddThemeConstantOverride("margin_right", 28);
-        outerMargin.AddThemeConstantOverride("margin_top", 60);
-        outerMargin.AddThemeConstantOverride("margin_bottom", 60);
-        AddChild(outerMargin);
+        _outerMargin = new MarginContainer();
+        _outerMargin.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        AddChild(_outerMargin);
 
         var scroll = new ScrollContainer
         {
@@ -126,7 +129,7 @@ public partial class Sts2AppleLauncherNode : Control
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill,
         };
-        outerMargin.AddChild(scroll);
+        _outerMargin.AddChild(scroll);
 
         var center = new CenterContainer
         {
@@ -135,43 +138,41 @@ public partial class Sts2AppleLauncherNode : Control
         };
         scroll.AddChild(center);
 
-        var panelHeight = MathF.Max(1160, GetViewportRect().Size.Y * 0.82f);
         _panel = new PanelContainer
         {
-            CustomMinimumSize = new Vector2(0, panelHeight),
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            SizeFlagsVertical = SizeFlags.ShrinkCenter,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
         };
         _panel.AddThemeStyleboxOverride("panel", MakePanelStyle());
         center.AddChild(_panel);
 
         var contentMargin = new MarginContainer();
-        contentMargin.AddThemeConstantOverride("margin_left", 38);
-        contentMargin.AddThemeConstantOverride("margin_right", 38);
-        contentMargin.AddThemeConstantOverride("margin_top", 34);
-        contentMargin.AddThemeConstantOverride("margin_bottom", 34);
+        contentMargin.AddThemeConstantOverride("margin_left", 30);
+        contentMargin.AddThemeConstantOverride("margin_right", 30);
+        contentMargin.AddThemeConstantOverride("margin_top", 20);
+        contentMargin.AddThemeConstantOverride("margin_bottom", 20);
         _panel.AddChild(contentMargin);
 
         var content = new VBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
-        content.AddThemeConstantOverride("separation", 26);
+        content.AddThemeConstantOverride("separation", 14);
         contentMargin.AddChild(content);
 
-        content.AddChild(MakeLabel("Slay the Spire 2", 72, new Color("f4a45b"), centered: true));
-        content.AddChild(MakeLabel("iPhone 개인용 런처", 46, new Color("f2dfc6"), centered: true));
+        content.AddChild(MakeLabel("Slay the Spire 2", 50, new Color("f4a45b"), centered: true));
+        content.AddChild(MakeLabel("iPhone 개인용 런처", 28, new Color("f2dfc6"), centered: true));
         content.AddChild(MakeLabel(
             "Steam Cloud는 자동으로 덮어쓰지 않습니다. 아래의 받기/업로드 버튼을 직접 눌렀을 때만 동작합니다.",
-            34,
+            23,
             new Color("bbc5d6"),
             centered: true
         ));
-        _statusLabel = MakeLabel(string.Empty, 34, new Color("e8d8b9"), centered: true);
-        _statusLabel.CustomMinimumSize = new Vector2(0, 96);
+        _statusLabel = MakeLabel(string.Empty, 25, new Color("e8d8b9"), centered: true);
+        _statusLabel.CustomMinimumSize = new Vector2(0, 52);
         content.AddChild(_statusLabel);
         content.AddChild(new HSeparator());
 
         _loginSection = new VBoxContainer();
-        _loginSection.AddThemeConstantOverride("separation", 24);
-        _loginSection.AddChild(MakeLabel("Steam 로그인", 44, new Color("f2dfc6")));
+        _loginSection.AddThemeConstantOverride("separation", 12);
+        _loginSection.AddChild(MakeLabel("Steam 로그인", 31, new Color("f2dfc6")));
         _username = MakeInput("Steam 계정 이름");
         _password = MakeInput("비밀번호", secret: true);
         _username.SizeFlagsHorizontal = SizeFlags.ExpandFill;
@@ -187,7 +188,7 @@ public partial class Sts2AppleLauncherNode : Control
         _loginSection.AddChild(credentialRow);
         _loginSection.AddChild(MakeLabel(
             "비밀번호는 Steam 인증 요청에만 사용하며 저장하지 않습니다. 인증 성공 후 갱신 토큰만 이 iPhone의 Keychain에 보관합니다.",
-            29,
+            21,
             new Color("9eabc0")
         ));
 
@@ -205,21 +206,21 @@ public partial class Sts2AppleLauncherNode : Control
         _loginSection.AddChild(_guardRow);
         _loginSection.AddChild(MakeLabel(
             "Steam 앱 push 승인이 제공되면 코드 입력 없이 앱에서 승인하면 됩니다. Steam이 코드를 요구하는 경우에만 위 입력란이 활성화됩니다.",
-            27,
+            20,
             new Color("9eabc0")
         ));
         content.AddChild(_loginSection);
 
         _sessionSection = new VBoxContainer();
-        _sessionSection.AddThemeConstantOverride("separation", 24);
-        _accountLabel = MakeLabel(string.Empty, 40, new Color("7fd69b"));
+        _sessionSection.AddThemeConstantOverride("separation", 12);
+        _accountLabel = MakeLabel(string.Empty, 30, new Color("7fd69b"));
         _accountLabel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         var accountRow = new HBoxContainer();
         accountRow.AddThemeConstantOverride("separation", 14);
         accountRow.AddChild(_accountLabel);
-        _logoutButton = MakeButton("Steam 로그아웃", new Color("5b6070"), height: 104);
+        _logoutButton = MakeButton("Steam 로그아웃", new Color("5b6070"));
         _logoutButton.SizeFlagsHorizontal = SizeFlags.ShrinkEnd;
-        _logoutButton.CustomMinimumSize = new Vector2(310, 104);
+        _logoutButton.CustomMinimumSize = new Vector2(270, 78);
         _logoutButton.Pressed += LogoutPressed;
         accountRow.AddChild(_logoutButton);
         _sessionSection.AddChild(accountRow);
@@ -241,21 +242,72 @@ public partial class Sts2AppleLauncherNode : Control
         {
             BbcodeEnabled = false,
             FitContent = false,
-            CustomMinimumSize = new Vector2(0, 280),
+            CustomMinimumSize = new Vector2(0, 130),
             ScrollActive = true,
         };
-        _logView.AddThemeFontSizeOverride("normal_font_size", 28);
+        _logView.AddThemeFontSizeOverride("normal_font_size", 21);
         content.AddChild(_logView);
 
-        _startButton = MakeButton("게임 시작", new Color("3b8a50"), height: 120, fontSize: 44);
+        _startButton = MakeButton("게임 시작", new Color("3b8a50"), height: 82, fontSize: 32);
         _startButton.Pressed += StartGamePressed;
         content.AddChild(_startButton);
         content.AddChild(MakeLabel(
             "Steam 로그인이나 네트워크 연결 없이도 게임 시작은 가능합니다.",
-            29,
+            21,
             new Color("9eabc0"),
             centered: true
         ));
+    }
+
+    private void UpdateResponsiveLayout()
+    {
+        var viewportSize = GetViewportRect().Size;
+        if (viewportSize.X <= 0 || viewportSize.Y <= 0)
+            return;
+
+        var left = SafeAreaPadding;
+        var right = SafeAreaPadding;
+        var top = SafeAreaPadding;
+        var bottom = SafeAreaPadding;
+        var windowSize = DisplayServer.WindowGetSize();
+        var safeArea = DisplayServer.GetDisplaySafeArea();
+        if (
+            windowSize.X > 0
+            && windowSize.Y > 0
+            && safeArea.Size.X > 0
+            && safeArea.Size.Y > 0
+        )
+        {
+            var windowPosition = DisplayServer.WindowGetPosition();
+            var windowEnd = windowPosition + windowSize;
+            var safeEnd = safeArea.Position + safeArea.Size;
+
+            // DisplayServer reports physical display pixels while Control layout can
+            // use a scaled viewport. Convert the four insets into viewport units.
+            var scaleX = viewportSize.X / windowSize.X;
+            var scaleY = viewportSize.Y / windowSize.Y;
+            left += Mathf.RoundToInt(Mathf.Max(0, safeArea.Position.X - windowPosition.X) * scaleX);
+            right += Mathf.RoundToInt(Mathf.Max(0, windowEnd.X - safeEnd.X) * scaleX);
+            top += Mathf.RoundToInt(Mathf.Max(0, safeArea.Position.Y - windowPosition.Y) * scaleY);
+            bottom += Mathf.RoundToInt(Mathf.Max(0, windowEnd.Y - safeEnd.Y) * scaleY);
+        }
+
+        // A malformed desktop fallback must not be allowed to collapse the panel.
+        left = Math.Min(left, Mathf.RoundToInt(viewportSize.X * 0.25f));
+        right = Math.Min(right, Mathf.RoundToInt(viewportSize.X * 0.25f));
+        top = Math.Min(top, Mathf.RoundToInt(viewportSize.Y * 0.25f));
+        bottom = Math.Min(bottom, Mathf.RoundToInt(viewportSize.Y * 0.25f));
+
+        _outerMargin.AddThemeConstantOverride("margin_left", left);
+        _outerMargin.AddThemeConstantOverride("margin_right", right);
+        _outerMargin.AddThemeConstantOverride("margin_top", top);
+        _outerMargin.AddThemeConstantOverride("margin_bottom", bottom);
+
+        // Use the available phone width without turning landscape controls into
+        // excessively long rows. Height stays content-driven, and the surrounding
+        // ScrollContainer keeps every control reachable when the keyboard is open.
+        var availableWidth = Mathf.Max(0, viewportSize.X - left - right);
+        _panel.CustomMinimumSize = new Vector2(Mathf.Min(availableWidth, MaxPanelWidth), 0);
     }
 
     private async void LoginPressed()
@@ -638,17 +690,17 @@ public partial class Sts2AppleLauncherNode : Control
         {
             PlaceholderText = placeholder,
             Secret = secret,
-            CustomMinimumSize = new Vector2(0, 108),
+            CustomMinimumSize = new Vector2(0, 78),
         };
-        input.AddThemeFontSizeOverride("font_size", 35);
+        input.AddThemeFontSizeOverride("font_size", 28);
         return input;
     }
 
     private static Button MakeButton(
         string text,
         Color color,
-        float height = 108,
-        int fontSize = 34
+        float height = 78,
+        int fontSize = 28
     )
     {
         var button = new Button
