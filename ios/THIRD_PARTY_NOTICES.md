@@ -54,6 +54,21 @@ NuGet package, licensed under the MIT License.
 
 Source and license: https://github.com/jbevain/cecil
 
+## FMOD and fmod-gdextension
+
+The personal iOS build downloads the unmodified `fmod-gdextension`
+6.1.0-4.5.0 release at build time. The adapter source is MIT licensed and the
+release includes FMOD Engine binaries governed by Firelight Technologies'
+separate FMOD license. No downloaded FMOD binary is committed to this
+repository.
+
+Adapter source and release: https://github.com/utopia-rise/fmod-gdextension
+
+FMOD licensing: https://www.fmod.com/licensing
+
+Anyone building or redistributing an application is responsible for confirming
+that their use and distribution of FMOD complies with the applicable license.
+
 ## Godot Engine and other runtime components
 
 Godot Engine is MIT licensed. The locally built Spine runtime and the user's

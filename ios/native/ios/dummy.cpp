@@ -7,6 +7,21 @@
 #include <cstdint>
 #include <cstring>
 
+// fmod-gdextension calls this symbol on iOS so projects can register optional
+// statically linked DSP/codec plugins. StS2 does not configure any such
+// plugins, but the symbol must remain exported for the FMOD dylib to load.
+struct FMOD_IOS_INTERFACE;
+
+extern "C" __attribute__((visibility("default"), used)) uint32_t* load_all_fmod_plugins(
+    FMOD_IOS_INTERFACE*,
+    uint32_t *count
+) {
+    if (count != nullptr) {
+        *count = 0;
+    }
+    return nullptr;
+}
+
 // Godot Plugins
 void godot_apple_embedded_plugins_initialize();
 void godot_apple_embedded_plugins_deinitialize();
