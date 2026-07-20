@@ -35,7 +35,7 @@ if [[ ! "$BUNDLE_ID" =~ ^[A-Za-z0-9.-]+$ ]]; then
   exit 2
 fi
 if [[ "$SKIP_INSTALL" != "1" && -z "$DEVICE_ID" ]]; then
-  echo "Set STS2_DEVICE_ID to the connected iPhone UDID, or use STS2_SKIP_INSTALL=1." >&2
+  echo "Set STS2_DEVICE_ID to the connected iPhone or iPad UDID, or use STS2_SKIP_INSTALL=1." >&2
   exit 2
 fi
 
@@ -266,6 +266,7 @@ xcodebuild \
   CODE_SIGN_STYLE=Automatic \
   CODE_SIGN_IDENTITY="Apple Development" \
   IPHONEOS_DEPLOYMENT_TARGET=13.0 \
+  'TARGETED_DEVICE_FAMILY=1,2' \
   'OTHER_LDFLAGS=$(inherited) -framework Security -framework AVFoundation -framework AudioToolbox -Wl,-u,_load_all_fmod_plugins -Wl,-u,_sts2_apple_keychain_set -Wl,-u,_sts2_apple_keychain_get -Wl,-u,_sts2_apple_keychain_delete' \
   build
 
@@ -308,6 +309,13 @@ if [[ ! -f "$APP_EXECUTABLE" ]] || ! grep -q '_load_all_fmod_plugins$' < <(nm -g
   exit 4
 fi
 
+# Godot 4.5 writes an iPhone-only device family and a reversed iPad-specific
+# orientation into the generated plist. Keep the tested landscape direction
+# consistent while allowing the same signed build to run natively on iPad.
+plutil -replace UIDeviceFamily -json '[1,2]' "$APP/Info.plist"
+plutil -replace 'UISupportedInterfaceOrientations~ipad' \
+  -json '["UIInterfaceOrientationLandscapeRight"]' "$APP/Info.plist"
+
 SIGNING_IDENTITY="$(security find-identity -v -p codesigning | awk '/Apple Development/ { print $2; exit }')"
 if [[ -z "$SIGNING_IDENTITY" ]]; then
   echo "No Apple Development signing identity is available" >&2
@@ -320,7 +328,7 @@ codesign --verify --strict --verbose=2 "$FMOD_FRAMEWORK_DEST"
 codesign --force --sign "$SIGNING_IDENTITY" --entitlements "$ENTITLEMENTS" --timestamp=none "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 
-echo "[7/7] Installing on the connected iPhone..."
+echo "[7/7] Installing on the connected Apple device..."
 if [[ "$SKIP_INSTALL" == "1" ]]; then
   echo "Skipping device installation because STS2_SKIP_INSTALL=1."
 else
